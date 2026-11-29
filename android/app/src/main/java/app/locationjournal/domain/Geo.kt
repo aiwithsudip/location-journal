@@ -180,6 +180,29 @@ fun buildReplayFrames(points: List<GeoPoint>): List<ReplayFrame> {
     return sorted.map { ReplayFrame(it.t, it.lat, it.lng) }
 }
 
+data class OpenVisit(val id: String, val end: Long, val title: String?)
+
+/** Visits whose end is the latest end in the list are still in progress. */
+fun currentlyOpenVisitIds(visits: List<OpenVisit>): Set<String> {
+    if (visits.isEmpty()) return emptySet()
+    val latest = visits.maxOf { it.end }
+    return visits.filter { it.end == latest }.map { it.id }.toSet()
+}
+
+/**
+ * A stay closes when it was the open visit and a later point moves the latest end past it.
+ * Named stays are left alone.
+ */
+fun newlyClosedVisitIds(previouslyOpen: Set<String>, visits: List<OpenVisit>): List<String> {
+    if (previouslyOpen.isEmpty() || visits.isEmpty()) return emptyList()
+    val latest = visits.maxOf { it.end }
+    val byId = visits.associateBy { it.id }
+    return previouslyOpen.mapNotNull { id ->
+        val visit = byId[id] ?: return@mapNotNull null
+        if (visit.end < latest && visit.title.isNullOrBlank()) id else null
+    }
+}
+
 fun summarize(points: List<GeoPoint>, stays: List<Stay>): DistanceSummary {
     val tracked = if (points.size >= 2) points.maxOf { it.t } - points.minOf { it.t } else 0L
     return DistanceSummary(

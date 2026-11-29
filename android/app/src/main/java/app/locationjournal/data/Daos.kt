@@ -26,6 +26,9 @@ interface PointDao {
     @Query("SELECT COUNT(*) FROM points")
     suspend fun count(): Int
 
+    @Query("SELECT * FROM points ORDER BY t ASC")
+    fun observeAll(): Flow<List<PointEntity>>
+
     @Upsert
     suspend fun upsertAll(points: List<PointEntity>)
 
@@ -83,6 +86,9 @@ interface VisitDao {
     @Query("SELECT * FROM visits ORDER BY start ASC")
     suspend fun allVisits(): List<VisitEntity>
 
+    @Query("SELECT * FROM visits ORDER BY start DESC")
+    fun observeAll(): Flow<List<VisitEntity>>
+
     @Query("SELECT * FROM visits WHERE id = :id")
     suspend fun byId(id: String): VisitEntity?
 
@@ -115,6 +121,9 @@ interface VisitDao {
 interface PhotoDao {
     @Query("SELECT * FROM photos ORDER BY t DESC")
     fun observeAll(): Flow<List<PhotoEntity>>
+
+    @Query("SELECT * FROM photos WHERE id = :id")
+    suspend fun byId(id: String): PhotoEntity?
 
     @Query("SELECT * FROM photos WHERE visitId = :visitId ORDER BY t DESC")
     suspend fun byVisit(visitId: String): List<PhotoEntity>

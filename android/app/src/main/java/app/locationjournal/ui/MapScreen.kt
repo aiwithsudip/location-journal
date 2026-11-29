@@ -2,6 +2,7 @@ package app.locationjournal.ui
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,16 +23,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.locationjournal.data.PointEntity
 import app.locationjournal.data.VisitEntity
 import app.locationjournal.domain.formatClock
 import app.locationjournal.domain.formatDistance
+import app.locationjournal.tracking.LiveFix
 import kotlinx.coroutines.delay
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint as OsmPoint
 import org.osmdroid.views.MapView
@@ -39,6 +46,138 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
+
+private class MapCamera {
+    var programmatic = false
+    var dayKey: String? = null
+    var userMoved = false
+    var didFit = false
+    var didFollowZoom = false
+    var focusedKey: String? = null
+    var tileMode: String? = null
+}
+
+@Composable
+fun RouteMap(
+    points: List<PointEntity>,
+    visits: List<VisitEntity>,
+    showRings: Boolean,
+    ringMeters: Double,
+    live: LiveFix?,
+    follow: Boolean,
+    focus: MapTarget?,
+    replayIndex: Int,
+    satellite: Boolean,
+    fitKey: String,
+    onUserMoved: () -> Unit,
+    onVisit: (VisitEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val camera = remember { MapCamera() }
+    val moved = rememberUpdatedState(onUserMoved)
+    val visited = rememberUpdatedState(onVisit)
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            buildMap(ctx).apply {
+                addMapListener(object : MapListener {
+                    override fun onScroll(event: ScrollEvent?): Boolean {
+                        if (!camera.programmatic) moved.value()
+                        return false
+                    }
+
+                    override fun onZoom(event: ZoomEvent?): Boolean = false
+                })
+            }
+        },
+        update = { map ->
+            val mode = if (satellite) "sat" else "street"
+            if (camera.tileMode != mode) {
+                camera.tileMode = mode
+                map.setTileSource(if (satellite) TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
+            }
+            if (camera.dayKey != fitKey) {
+                camera.dayKey = fitKey
+                camera.userMoved = false
+                camera.didFit = false
+                camera.focusedKey = null
+            }
+            val track = points.filter { it.kind == "sample" }.ifEmpty { points }
+            map.overlays.clear()
+            val geo = track.map { OsmPoint(it.lat, it.lng) }
+            if (geo.isNotEmpty()) {
+                map.overlays.add(Polyline(map).apply {
+                    setPoints(geo)
+                    outlinePaint.color = android.graphics.Color.parseColor("#B5522A")
+                    outlinePaint.strokeWidth = 7f
+                })
+                map.overlays.add(marker(map, geo.first(), "Start") {})
+                map.overlays.add(marker(map, geo.last(), "End") {})
+                if (replayIndex in geo.indices) {
+                    map.overlays.add(marker(map, geo[replayIndex], "Replay · ${formatClock(track[replayIndex].t)}") {})
+                }
+            }
+            visits.forEach { visit ->
+                if (showRings) {
+                    val center = OsmPoint(visit.lat, visit.lng)
+                    map.overlays.add(Polygon(map).apply {
+                        setPoints(Polygon.pointsAsCircle(center, ringMeters))
+                        fillPaint.color = android.graphics.Color.argb(40, 181, 82, 42)
+                        outlinePaint.color = android.graphics.Color.parseColor("#B5522A")
+                        outlinePaint.strokeWidth = 2f
+                    })
+                }
+                map.overlays.add(marker(map, OsmPoint(visit.lat, visit.lng), visit.title ?: "Visit") { visited.value(visit) })
+            }
+            live?.let {
+                map.overlays.add(marker(map, OsmPoint(it.lat, it.lng), "You") {})
+            }
+            focus?.let {
+                map.overlays.add(marker(map, OsmPoint(it.lat, it.lng), it.label) {})
+            }
+            when {
+                follow && live != null -> {
+                    camera.programmatic = true
+                    if (!camera.didFollowZoom) {
+                        map.controller.setZoom(17.0)
+                        camera.didFollowZoom = true
+                    }
+                    map.controller.setCenter(OsmPoint(live.lat, live.lng))
+                    camera.programmatic = false
+                }
+                replayIndex in geo.indices -> {
+                    camera.didFollowZoom = false
+                    camera.programmatic = true
+                    map.controller.setZoom(17.0)
+                    map.controller.setCenter(geo[replayIndex])
+                    camera.programmatic = false
+                    camera.userMoved = true
+                }
+                focus != null -> {
+                    val key = "${focus.lat},${focus.lng},${focus.label}"
+                    if (camera.focusedKey != key) {
+                        camera.didFollowZoom = false
+                        camera.programmatic = true
+                        map.controller.setZoom(17.0)
+                        map.controller.setCenter(OsmPoint(focus.lat, focus.lng))
+                        camera.programmatic = false
+                        camera.focusedKey = key
+                        camera.userMoved = true
+                    }
+                }
+                !camera.userMoved && !camera.didFit && geo.isNotEmpty() -> {
+                    camera.didFollowZoom = false
+                    camera.programmatic = true
+                    map.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPointsSafe(geo), false, 64)
+                    camera.programmatic = false
+                    camera.didFit = true
+                }
+                else -> camera.didFollowZoom = false
+            }
+            map.invalidate()
+        },
+    )
+}
 
 @Composable
 fun MapScreen(viewModel: JournalViewModel) {
@@ -48,6 +187,8 @@ fun MapScreen(viewModel: JournalViewModel) {
     val settings by viewModel.settings.collectAsState()
     val day by viewModel.selectedDay.collectAsState()
     val summary by viewModel.summary.collectAsState()
+    val live by viewModel.liveFix.collectAsState()
+    val focus by viewModel.mapTarget.collectAsState()
     var satellite by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var speed by remember { mutableIntStateOf(1) }
@@ -59,10 +200,11 @@ fun MapScreen(viewModel: JournalViewModel) {
             @Suppress("DEPRECATION") manager.activeNetworkInfo?.isConnected == true
         }.getOrDefault(false)
     }
+    val track = points.filter { it.kind == "sample" }.ifEmpty { points }
 
-    LaunchedEffect(playing, points.size, speed) {
-        if (!playing || points.isEmpty()) return@LaunchedEffect
-        while (replayIndex < points.lastIndex) {
+    LaunchedEffect(playing, track.size, speed) {
+        if (!playing || track.isEmpty()) return@LaunchedEffect
+        while (replayIndex < track.lastIndex) {
             replayIndex += 1
             delay(350L / speed)
         }
@@ -71,13 +213,13 @@ fun MapScreen(viewModel: JournalViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { viewModel.selectDay(shiftDay(day, -1)) }) { Text("Prev") }
+            OutlinedButton(onClick = { viewModel.selectDay(shiftDay(day, -1)); replayIndex = -1; playing = false }) { Text("Prev") }
             Text(day, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = { viewModel.selectDay(shiftDay(day, 1)) }) { Text("Next") }
+            OutlinedButton(onClick = { viewModel.selectDay(shiftDay(day, 1)); replayIndex = -1; playing = false }) { Text("Next") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(satellite, onClick = { satellite = !satellite }, label = { Text(if (satellite) "Satellite" else "Street") })
-            Button(onClick = { playing = !playing; if (replayIndex >= points.lastIndex) replayIndex = -1 }) {
+            Button(onClick = { playing = !playing; if (replayIndex >= track.lastIndex) replayIndex = -1 }) {
                 Text(if (playing) "Pause replay" else "Replay")
             }
             OutlinedButton(onClick = { speed = if (speed == 1) 2 else if (speed == 2) 4 else 1 }) { Text("${speed}x") }
@@ -95,47 +237,20 @@ fun MapScreen(viewModel: JournalViewModel) {
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodyMedium,
         )
-
-        AndroidView(
+        RouteMap(
+            points = points,
+            visits = visits,
+            showRings = settings.showStayRings,
+            ringMeters = settings.stayRadiusMeters.toDouble(),
+            live = if (day == app.locationjournal.domain.dayKey(System.currentTimeMillis())) live else null,
+            follow = false,
+            focus = focus,
+            replayIndex = replayIndex,
+            satellite = satellite,
+            fitKey = day,
+            onUserMoved = {},
+            onVisit = { selectedVisit = it },
             modifier = Modifier.fillMaxSize().weight(1f),
-            factory = { ctx -> buildMap(ctx) },
-            update = { map ->
-                map.setTileSource(if (satellite) TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
-                map.overlays.clear()
-                val geo = points.map { OsmPoint(it.lat, it.lng) }
-                if (geo.isNotEmpty()) {
-                    map.overlays.add(Polyline(map).apply {
-                        setPoints(geo)
-                        outlinePaint.color = android.graphics.Color.parseColor("#B5522A")
-                        outlinePaint.strokeWidth = 7f
-                    })
-                    map.overlays.add(marker(map, geo.first(), "Start") {})
-                    map.overlays.add(marker(map, geo.last(), "End") {})
-                    val replay = if (replayIndex in geo.indices) replayIndex else -1
-                    if (replay >= 0) {
-                        map.overlays.add(marker(map, geo[replay], "Replay · ${formatClock(points[replay].t)}") {})
-                        map.controller.setCenter(geo[replay])
-                        map.controller.setZoom(17.0)
-                    }
-                }
-                visits.forEach { visit ->
-                    if (settings.showStayRings) {
-                        val center = OsmPoint(visit.lat, visit.lng)
-                        map.overlays.add(Polygon(map).apply {
-                            setPoints(Polygon.pointsAsCircle(center, settings.stayRadiusMeters.toDouble()))
-                            fillPaint.color = android.graphics.Color.argb(40, 181, 82, 42)
-                            outlinePaint.color = android.graphics.Color.parseColor("#B5522A")
-                            outlinePaint.strokeWidth = 2f
-                        })
-                    }
-                    map.overlays.add(marker(map, OsmPoint(visit.lat, visit.lng), visit.title ?: "Visit") { selectedVisit = visit })
-                }
-                if (replayIndex < 0 && geo.isNotEmpty()) {
-                    val box = org.osmdroid.util.BoundingBox.fromGeoPointsSafe(geo)
-                    map.zoomToBoundingBox(box, false, 64)
-                }
-                map.invalidate()
-            },
         )
     }
 
@@ -155,7 +270,7 @@ fun MapScreen(viewModel: JournalViewModel) {
     }
 }
 
-private fun buildMap(context: Context): MapView {
+internal fun buildMap(context: Context): MapView {
     Configuration.getInstance().userAgentValue = context.packageName
     Configuration.getInstance().osmdroidBasePath = File(context.cacheDir, "osmdroid")
     Configuration.getInstance().osmdroidTileCache = File(File(context.cacheDir, "osmdroid"), "tiles")
@@ -163,6 +278,10 @@ private fun buildMap(context: Context): MapView {
         setTileSource(TileSourceFactory.MAPNIK)
         setMultiTouchControls(true)
         controller.setZoom(15.0)
+        setBuiltInZoomControls(false)
+        isHorizontalMapRepetitionEnabled = false
+        isVerticalMapRepetitionEnabled = false
+        tag = View.NO_ID
     }
 }
 

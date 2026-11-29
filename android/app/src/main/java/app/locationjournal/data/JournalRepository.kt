@@ -12,7 +12,7 @@ import app.locationjournal.domain.haversineMeters
 import app.locationjournal.domain.hourKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import java.util.UUID
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,6 +39,8 @@ class JournalRepository @Inject constructor(
     fun observeEntries(): Flow<List<JournalEntryEntity>> = entryDao.observeAll()
     fun observeReelStates(): Flow<List<ReelStateEntity>> = reelDao.observeStates()
     fun observeReelComments(reelId: String): Flow<List<ReelCommentEntity>> = reelDao.observeComments(reelId)
+    fun observeAllPoints(): Flow<List<PointEntity>> = pointDao.observeAll()
+    fun observeAllVisits(): Flow<List<VisitEntity>> = visitDao.observeAll()
 
     suspend fun pointsForDay(day: String): List<PointEntity> {
         val bounds = dayBounds(day)
@@ -193,6 +195,21 @@ class JournalRepository @Inject constructor(
     suspend fun updatePhoto(id: String, caption: String?, label: String?, favorite: Boolean) =
         photoDao.updateMetadata(id, caption, label, favorite)
 
+    suspend fun deletePhoto(id: String) {
+        photoDao.byId(id)?.appPath?.let { path -> runCatching { File(path).delete() } }
+        photoDao.delete(id)
+    }
+
+    suspend fun nameStay(visitId: String, placeId: String, name: String, category: String) {
+        if (name.isNotBlank()) setVisitTitle(visitId, name)
+        val place = placeDao.byId(placeId) ?: return
+        val nextName = name.ifBlank { place.name }
+        val nextCategory = category.ifBlank { place.category }
+        if (nextName != place.name || nextCategory != place.category) {
+            updatePlace(place.copy(name = nextName, category = nextCategory))
+        }
+    }
+
     suspend fun addEntry(entry: JournalEntryEntity) = entryDao.upsert(entry)
     suspend fun deleteEntry(id: String) = entryDao.delete(id)
 
@@ -233,16 +250,34 @@ class JournalRepository @Inject constructor(
             photoDao.upsertAll(data.photos)
         }
         if (data.settings.isNotEmpty()) {
-            preferences.replaceAll(
-                AppSettings(
-                    units = runCatching { DistanceUnit.valueOf(data.settings["units"] ?: "KM") }.getOrDefault(DistanceUnit.KM),
-                    theme = runCatching { ThemeMode.valueOf(data.settings["theme"] ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
+            preferences.update { current ->
+                current.copy(
+                    units = backupUnits(data.settings["units"]) ?: current.units,
+                    theme = backupTheme(data.settings["theme"]) ?: current.theme,
+                    followOnStart = data.settings["followOnStart"]?.toBooleanStrictOrNull() ?: current.followOnStart,
+                    autoPhoto = data.settings["autoPhoto"]?.toBooleanStrictOrNull() ?: current.autoPhoto,
+                    showStayRings = data.settings["showStayRings"]?.toBooleanStrictOrNull() ?: current.showStayRings,
                     onboardingComplete = true,
                     legacyImportComplete = true,
                 )
-            )
+            }
         }
         rebuildAllIntelligence()
+        data.annotations.forEach { (key, value) ->
+            if (value.isBlank()) return@forEach
+            when {
+                key.startsWith("title:") -> setVisitTitle(key.removePrefix("title:"), value)
+                key.startsWith("note:") -> setVisitNote(key.removePrefix("note:"), value)
+            }
+        }
+        data.annotations.filterKeys { it.startsWith("title:") }.forEach { (key, title) ->
+            if (title.isBlank()) return@forEach
+            val visit = visitDao.byId(key.removePrefix("title:")) ?: return@forEach
+            val place = placeDao.byId(visit.placeId) ?: return@forEach
+            if (place.name.isNullOrBlank() || place.name.startsWith("Place near")) {
+                updatePlace(place.copy(name = title))
+            }
+        }
     }
 
     suspend fun deleteDay(day: String) {
@@ -295,6 +330,19 @@ class JournalRepository @Inject constructor(
         }
         if (updated.isNotEmpty()) placeDao.upsertAll(updated)
     }
+}
+
+internal fun backupUnits(raw: String?): DistanceUnit? = when (raw?.trim()?.lowercase()) {
+    "mi" -> DistanceUnit.MI
+    "km" -> DistanceUnit.KM
+    else -> null
+}
+
+internal fun backupTheme(raw: String?): ThemeMode? = when (raw?.trim()?.lowercase()) {
+    "light" -> ThemeMode.LIGHT
+    "dark" -> ThemeMode.DARK
+    "system" -> ThemeMode.SYSTEM
+    else -> null
 }
 
 private fun Double.round4(): String = String.format(java.util.Locale.US, "%.4f", this)

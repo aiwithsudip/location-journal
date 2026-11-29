@@ -46,12 +46,12 @@ object BackupCodec {
         val photos = JSONArrayHelper.objects(json.optJSONArray("photos")).mapNotNull { row ->
             val id = row.optString("id")
             if (id.isBlank()) return@mapNotNull null
-            val encoded = row.optString("blob").takeIf { it.isNotBlank() }
-            var path: String? = row.optString("appPath").takeIf { it.isNotBlank() }
-            if (encoded != null && path == null) {
+            val encoded = listOf(row.optString("blob"), row.optString("data")).firstOrNull { it.isNotBlank() }
+            var path: String? = row.optString("appPath").takeIf { it.isNotBlank() && File(it).exists() }
+            if (path == null && encoded != null) {
                 val file = File(photoDir, "${UUID.nameUUIDFromBytes(id.toByteArray())}.jpg")
                 runCatching {
-                    val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                    val bytes = Base64.decode(photoPayload(encoded), Base64.DEFAULT)
                     if (bytes.isNotEmpty()) {
                         file.writeBytes(bytes)
                         path = file.absolutePath
@@ -96,7 +96,7 @@ object BackupCodec {
             )
         }
         val settings = JSONObjectHelper.strings(json.optJSONObject("settings"))
-        val annotations = JSONObjectHelper.strings(json.optJSONObject("annotations"))
+        val annotations = readAnnotations(json.optJSONObject("annotations"))
         return LegacyData(points, photos, settings, annotations, reelStates, reelComments)
     }
 
@@ -203,6 +203,29 @@ object BackupCodec {
 
 private object JSONArrayHelper {
     fun objects(array: JSONArray?): List<JSONObject> = (0 until (array?.length() ?: 0)).mapNotNull { array?.optJSONObject(it) }
+}
+
+internal fun photoPayload(raw: String): String {
+    val marker = "base64,"
+    val index = raw.indexOf(marker)
+    return if (raw.startsWith("data:") && index >= 0) raw.substring(index + marker.length) else raw
+}
+
+private fun readAnnotations(obj: JSONObject?): Map<String, String> {
+    if (obj == null) return emptyMap()
+    val out = linkedMapOf<String, String>()
+    val names = obj.keys()
+    while (names.hasNext()) {
+        val key = names.next()
+        when (val value = obj.opt(key)) {
+            is String -> if (value.isNotBlank()) out["title:$key"] = value
+            is JSONObject -> {
+                value.optString("title").takeIf { it.isNotBlank() }?.let { out["title:$key"] = it }
+                value.optString("note").takeIf { it.isNotBlank() }?.let { out["note:$key"] = it }
+            }
+        }
+    }
+    return out
 }
 
 private object JSONObjectHelper {

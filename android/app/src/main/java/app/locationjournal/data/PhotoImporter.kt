@@ -27,7 +27,12 @@ class PhotoImporter @Inject constructor(
 ) {
     private val photoDir = File(context.filesDir, "photos").apply { mkdirs() }
 
-    suspend fun import(uris: List<Uri>): PhotoImportResult = withContext(Dispatchers.IO) {
+    suspend fun import(
+        uris: List<Uri>,
+        fallbackLat: Double? = null,
+        fallbackLng: Double? = null,
+        fallbackTime: Long? = null,
+    ): PhotoImportResult = withContext(Dispatchers.IO) {
         val existing = repository.observePhotos().first().map { it.id }.toSet()
         val seen = existing.toMutableSet()
         val newPhotos = mutableListOf<PhotoEntity>()
@@ -50,7 +55,10 @@ class PhotoImporter @Inject constructor(
             val taken = exif?.let { readTime(it.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)) }
                 ?: exif?.let { readTime(it.getAttribute(ExifInterface.TAG_DATETIME)) }
                 ?: modified.takeIf { it > 0 }
+                ?: fallbackTime
             val latLng = exif?.latLong?.takeIf { it.size == 2 && it[0].isFinite() && it[1].isFinite() }
+            val lat = latLng?.get(0) ?: fallbackLat
+            val lng = latLng?.get(1) ?: fallbackLng
             val file = File(photoDir, "${UUID.nameUUIDFromBytes(id.toByteArray())}.img")
             val copied = runCatching {
                 context.contentResolver.openInputStream(uri)?.use { input ->
@@ -67,8 +75,8 @@ class PhotoImporter @Inject constructor(
                 appPath = file.absolutePath,
                 sourceUri = uri.toString(),
                 t = taken,
-                lat = latLng?.get(0),
-                lng = latLng?.get(1),
+                lat = lat,
+                lng = lng,
             )
         }
 
@@ -98,7 +106,12 @@ class PhotoImporter @Inject constructor(
     }
 
     private fun displayMeta(uri: Uri): Triple<String, Long, Long>? {
-        val cursor = context.contentResolver.query(uri, null, null, null, null) ?: return null
+        val cursor = context.contentResolver.query(uri, null, null, null, null)
+        if (cursor == null) {
+            val name = uri.lastPathSegment ?: "photo-${System.currentTimeMillis()}.jpg"
+            val stamp = System.currentTimeMillis()
+            return Triple(name, stamp, stamp)
+        }
         return cursor.use {
             if (!it.moveToFirst()) return null
             val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)

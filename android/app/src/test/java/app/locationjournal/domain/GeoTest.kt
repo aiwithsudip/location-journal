@@ -90,4 +90,16 @@ class GeoTest {
         val frames = buildReplayFrames(listOf(point(2_000L), point(1_000L), point(3_000L)))
         assertEquals(listOf(1_000L, 2_000L, 3_000L), frames.map { it.t })
     }
+
+    @Test
+    fun aStayIsClosedOnlyAfterALaterPointPassesIt() {
+        val open = OpenVisit("stay-1", 30_000L, null)
+        val stillThere = listOf(open.copy(end = 40_000L))
+        assertEquals(setOf("stay-1"), currentlyOpenVisitIds(stillThere))
+        assertEquals(emptyList<String>(), newlyClosedVisitIds(setOf("stay-1"), stillThere))
+
+        val closed = listOf(open, OpenVisit("stay-2", 90_000L, null))
+        assertEquals(listOf("stay-1"), newlyClosedVisitIds(setOf("stay-1"), closed))
+        assertEquals(emptyList<String>(), newlyClosedVisitIds(setOf("stay-1"), listOf(open.copy(title = "Home"), OpenVisit("stay-2", 90_000L, null))))
+    }
 }

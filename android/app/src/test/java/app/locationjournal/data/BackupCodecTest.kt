@@ -57,6 +57,42 @@ class BackupCodecTest {
     }
 
     @Test
+    fun legacyWebBackupRestoresPhotoBytesAndStayNames() {
+        val payload = """
+            {
+              "format": "location-journal-backup",
+              "version": 1,
+              "points": [{"id": "p1", "t": 1700000000000, "lat": 27.7, "lng": 85.3, "accuracy": 5, "kind": "sample"}],
+              "photos": [{
+                "id": "photo-web",
+                "name": "lane.jpg",
+                "t": 1700000001000,
+                "lat": 27.7,
+                "lng": 85.3,
+                "caption": "wet street",
+                "label": "home",
+                "favorite": true,
+                "data": "AQIDBA=="
+              }],
+              "settings": {"units": "km", "theme": "light", "autoPhoto": true},
+              "annotations": {"stay-1": {"title": "Tea house", "note": "Morning"}}
+            }
+        """.trimIndent()
+        assertNull(BackupCodec.validate(payload))
+        val parsed = BackupCodec.parse(payload, folder.root)
+        assertEquals("wet street", parsed.photos.single().caption)
+        assertEquals("home", parsed.photos.single().label)
+        assertTrue(parsed.photos.single().favorite)
+        val bytes = java.io.File(parsed.photos.single().appPath!!).readBytes()
+        assertEquals(4, bytes.size)
+        assertEquals(1.toByte(), bytes[0])
+        assertEquals("Tea house", parsed.annotations["title:stay-1"])
+        assertEquals("Morning", parsed.annotations["note:stay-1"])
+        assertEquals("true", parsed.settings["autoPhoto"])
+        assertEquals("km", parsed.settings["units"])
+    }
+
+    @Test
     fun gpxAndCsvExportsAreMachineReadable() {
         val points = listOf(
             PointEntity("p2", 2_000L, 27.71, 85.32, 5f, kind = "sample"),

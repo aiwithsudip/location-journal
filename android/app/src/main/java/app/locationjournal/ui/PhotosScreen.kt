@@ -16,13 +16,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,16 +39,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.navigation.NavController
+import app.locationjournal.data.PhotoEntity
 import app.locationjournal.domain.formatClock
 import app.locationjournal.domain.formatDate
 import java.util.Locale
 
 @Composable
-fun PhotosScreen(viewModel: JournalViewModel) {
+fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
     val photos by viewModel.photos.collectAsState()
     val visits by viewModel.recentVisits.collectAsState()
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var attachExpanded by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PhotoEntity?>(null) }
+    var pendingDelete by remember { mutableStateOf<PhotoEntity?>(null) }
 
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris: List<Uri> ->
         viewModel.importPhotos(uris)
@@ -150,6 +159,17 @@ fun PhotosScreen(viewModel: JournalViewModel) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = { editing = photo }) { Text("Edit") }
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f),
+                                enabled = photo.lat != null && photo.lng != null,
+                                onClick = {
+                                    if (viewModel.focusOnPhoto(photo)) nav.navigate("home") { launchSingleTop = true }
+                                },
+                            ) { Text("Map") }
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = { pendingDelete = photo }) { Text("Delete") }
+                        }
                         if (photo.lat != null && photo.lng != null) {
                             Text(
                                 "Location: ${String.format(Locale.US, "%.5f, %.5f", photo.lat, photo.lng)}",
@@ -162,4 +182,53 @@ fun PhotosScreen(viewModel: JournalViewModel) {
             }
         }
     }
+
+    editing?.let { photo ->
+        PhotoEditor(
+            photo = photo,
+            onDismiss = { editing = null },
+            onSave = { caption, label, favorite ->
+                viewModel.updatePhoto(photo.id, caption, label, favorite)
+                editing = null
+            },
+        )
+    }
+    pendingDelete?.let { photo ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete this copy?") },
+            text = { Text("The copy in Location journal is removed. The picture in your gallery stays.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deletePhoto(photo.id)
+                    selected = selected - photo.id
+                    pendingDelete = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun PhotoEditor(photo: PhotoEntity, onDismiss: () -> Unit, onSave: (String, String, Boolean) -> Unit) {
+    var caption by remember(photo.id) { mutableStateOf(photo.caption.orEmpty()) }
+    var label by remember(photo.id) { mutableStateOf(photo.label.orEmpty()) }
+    var favorite by remember(photo.id) { mutableStateOf(photo.favorite) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit photo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(caption, { caption = it }, label = { Text("Caption") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Favorite", modifier = Modifier.weight(1f))
+                    Switch(checked = favorite, onCheckedChange = { favorite = it })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(caption, label, favorite) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

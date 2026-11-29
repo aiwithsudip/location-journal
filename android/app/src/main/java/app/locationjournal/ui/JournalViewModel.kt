@@ -12,8 +12,11 @@ import app.locationjournal.data.LegacyImporter
 import app.locationjournal.data.PhotoImporter
 import app.locationjournal.data.ReelMediaStore
 import app.locationjournal.data.ReelMedia
+import app.locationjournal.domain.OpenVisit
+import app.locationjournal.domain.currentlyOpenVisitIds
 import app.locationjournal.domain.dayBounds
 import app.locationjournal.domain.dayKey
+import app.locationjournal.domain.newlyClosedVisitIds
 import app.locationjournal.domain.summarize
 import app.locationjournal.tracking.TorchController
 import app.locationjournal.tracking.TrackingController
@@ -52,6 +55,17 @@ class JournalViewModel @Inject constructor(
     private val _reelMedia = MutableStateFlow<Map<String, ReelMedia>>(emptyMap())
     val reelMedia: StateFlow<Map<String, ReelMedia>> = _reelMedia
 
+    private val _stayPrompt = MutableStateFlow<StayPrompt?>(null)
+    val stayPrompt: StateFlow<StayPrompt?> = _stayPrompt
+
+    private val _mapTarget = MutableStateFlow<MapTarget?>(null)
+    val mapTarget: StateFlow<MapTarget?> = _mapTarget
+
+    val liveFix = tracking.live
+
+    private var visitsPrimed = false
+    private var previouslyOpen = emptySet<String>()
+
     val settings = repository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val trackingState = tracking.state.stateIn(viewModelScope, SharingStarted.Eagerly, tracking.current())
     val torchState = torch.status.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), torch.status.value)
@@ -75,6 +89,10 @@ class JournalViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val recentVisits = repository.observeRecentVisits(60)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val allPoints = repository.observeAllPoints()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val allVisits = repository.observeAllVisits()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val places = repository.observePlaces()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val photos = repository.observePhotos()
@@ -91,6 +109,23 @@ class JournalViewModel @Inject constructor(
                 legacyImporter.importIfNeeded()
                 _reelMedia.value = reelMediaStore.all()
             }.onFailure { _message.tryEmit("Some saved data could not be migrated yet: ${it.message ?: "unknown error"}") }
+        }
+        viewModelScope.launch {
+            repository.observeAllVisits().collect { visits ->
+                val openModels = visits.map { OpenVisit(it.id, it.end, it.title) }
+                val open = currentlyOpenVisitIds(openModels)
+                if (!visitsPrimed) {
+                    previouslyOpen = open
+                    visitsPrimed = true
+                    return@collect
+                }
+                val closed = newlyClosedVisitIds(previouslyOpen, openModels)
+                previouslyOpen = open
+                if (closed.isNotEmpty() && _stayPrompt.value == null) {
+                    val visit = visits.firstOrNull { it.id == closed.last() } ?: return@collect
+                    _stayPrompt.value = StayPrompt(visit.id, visit.placeId, settings.value.autoPhoto)
+                }
+            }
         }
     }
 
@@ -120,15 +155,56 @@ class JournalViewModel @Inject constructor(
         }
     }
 
-    fun importPhotos(uris: List<Uri>) {
+    fun importPhotos(uris: List<Uri>, stampHere: Boolean = false) {
+        val live = if (stampHere) tracking.live.value else null
         viewModelScope.launch {
-            val result = runCatching { photoImporter.import(uris) }.getOrElse {
+            val result = runCatching {
+                photoImporter.import(
+                    uris,
+                    fallbackLat = live?.lat,
+                    fallbackLng = live?.lng,
+                    fallbackTime = if (stampHere) System.currentTimeMillis() else null,
+                )
+            }.getOrElse {
                 _message.emit("Photos could not be imported: ${it.message ?: "unknown error"}")
                 return@launch
             }
             _message.emit("Imported ${result.imported} photos; ${result.duplicates} duplicates skipped.")
         }
     }
+
+    fun updatePhoto(id: String, caption: String, label: String, favorite: Boolean) = viewModelScope.launch {
+        repository.updatePhoto(id, caption.trim().ifBlank { null }, label.trim().ifBlank { null }, favorite)
+        _message.emit("Photo saved.")
+    }
+
+    fun deletePhoto(id: String) = viewModelScope.launch {
+        repository.deletePhoto(id)
+        _message.emit("Photo copy deleted.")
+    }
+
+    fun focusOnPhoto(photo: app.locationjournal.data.PhotoEntity): Boolean {
+        val lat = photo.lat ?: return false
+        val lng = photo.lng ?: return false
+        photo.t?.let { selectDay(dayKey(it)) }
+        _mapTarget.value = MapTarget(lat, lng, photo.caption?.takeIf { it.isNotBlank() } ?: photo.name)
+        return true
+    }
+
+    fun clearMapTarget() { _mapTarget.value = null }
+
+    fun saveStayPrompt(name: String, category: String) {
+        val prompt = _stayPrompt.value ?: return
+        viewModelScope.launch {
+            repository.nameStay(prompt.visitId, prompt.placeId, name.trim(), category)
+            _stayPrompt.value = null
+            _message.emit(if (name.isBlank()) "Stay left unnamed." else "Stay saved.")
+        }
+    }
+
+    fun dismissStayPrompt() { _stayPrompt.value = null }
+
+    fun report(message: String) { viewModelScope.launch { _message.emit(message) } }
 
     fun addEntry(title: String, body: String, category: String?, placeId: String?, visitId: String?) {
         if (title.isBlank() && body.isBlank()) return
@@ -311,3 +387,7 @@ class JournalViewModel @Inject constructor(
             }
     }
 }
+
+data class StayPrompt(val visitId: String, val placeId: String, val offerPhoto: Boolean)
+
+data class MapTarget(val lat: Double, val lng: Double, val label: String)

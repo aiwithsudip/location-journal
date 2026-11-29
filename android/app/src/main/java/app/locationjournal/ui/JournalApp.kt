@@ -31,6 +31,9 @@ private data class BottomItem(val route: String, val label: String, val icon: @C
 
 @Composable
 fun JournalApp() {
+    val updateViewModel: UpdateViewModel = hiltViewModel()
+    val update by updateViewModel.state.collectAsState()
+    LaunchedEffect(Unit) { updateViewModel.check() }
     val viewModel: JournalViewModel = hiltViewModel()
     val settings by viewModel.settings.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -40,6 +43,10 @@ fun JournalApp() {
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
 
     JournalTheme(settings.theme) {
+        if (update !is UpdateUi.Hidden) {
+            UpdateScreen(update, updateViewModel)
+            return@JournalTheme
+        }
         val backStack by nav.currentBackStackEntryAsState()
         val current = backStack?.destination?.route
         LaunchedEffect(settings.onboardingComplete, current) {
@@ -48,8 +55,7 @@ fun JournalApp() {
             }
         }
         val items = listOf(
-            BottomItem("home", "Home") { Icon(app.locationjournal.ui.JournalIcons.Home, null) },
-            BottomItem("map", "Map") { Icon(app.locationjournal.ui.JournalIcons.Map, null) },
+            BottomItem("home", "Map") { Icon(app.locationjournal.ui.JournalIcons.Map, null) },
             BottomItem("timeline", "Timeline") { Icon(app.locationjournal.ui.JournalIcons.List, null) },
             BottomItem("places", "Places") { Icon(app.locationjournal.ui.JournalIcons.Place, null) },
             BottomItem("reels", "Reels") { Icon(app.locationjournal.ui.JournalIcons.Play, null) },
@@ -57,7 +63,7 @@ fun JournalApp() {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (items.any { it.route == current }) {
+                if (current != "home" && items.any { it.route == current }) {
                     NavigationBar {
                         items.forEach { item ->
                             NavigationBarItem(
@@ -87,7 +93,8 @@ fun JournalApp() {
                 composable("map") { MapScreen(viewModel) }
                 composable("timeline") { TimelineScreen(viewModel, nav) }
                 composable("places") { PlacesScreen(viewModel, nav) }
-                composable("photos") { PhotosScreen(viewModel) }
+                composable("photos") { PhotosScreen(viewModel, nav) }
+                composable("search") { SearchScreen(viewModel, nav) }
                 composable("journal") { JournalEntriesScreen(viewModel) }
                 composable("insights") { InsightsScreen(viewModel) }
                 composable("settings") { SettingsScreen(viewModel, nav) }
@@ -98,5 +105,7 @@ fun JournalApp() {
                 ) { entry -> PlaceDetailScreen(viewModel, entry.arguments!!.getString("placeId")!!, nav) }
             }
         }
+        val prompt by viewModel.stayPrompt.collectAsState()
+        prompt?.let { StayPromptDialog(it, viewModel) }
     }
 }

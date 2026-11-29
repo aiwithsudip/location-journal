@@ -57,6 +57,7 @@ class JournalTrackingService : Service() {
         when (action) {
             ACTION_STOP -> {
                 stopUpdates()
+                controller.clearLive()
                 controller.syncFromSystem(TrackingState.STOPPED)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -109,6 +110,7 @@ class JournalTrackingService : Service() {
             val interval = settings.sampleIntervalSeconds * 1000L
             listener = LocationListener { location -> onLocation(location, interval) }
             try {
+                locations.getLastKnownLocation(provider)?.let { publishLive(it) }
                 locations.requestLocationUpdates(provider, interval, 5f, listener!!, Looper.getMainLooper())
                 updatesRunning = true
             } catch (_: SecurityException) {
@@ -145,8 +147,9 @@ class JournalTrackingService : Service() {
 
     private fun onLocation(location: Location, intervalMs: Long, forceHourly: Boolean = false) {
         val t = location.time.takeIf { it > 0 } ?: System.currentTimeMillis()
-        if (t == lastSampleTime || (intervalMs > 0 && t - lastSampleTime < intervalMs / 2)) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+        publishLive(location)
+        if (t == lastSampleTime || (intervalMs > 0 && t - lastSampleTime < intervalMs / 2)) return
         lastSampleTime = t
         val hour = hourKey(t)
         val replaceHourly = forceHourly || hour != lastHour
@@ -164,6 +167,17 @@ class JournalTrackingService : Service() {
             hour = hour,
         )
         scope.launch { repository.saveFix(point, replaceHourly) }
+    }
+
+    private fun publishLive(location: Location) {
+        controller.publishLive(
+            LiveFix(
+                lat = location.latitude,
+                lng = location.longitude,
+                accuracy = if (location.hasAccuracy()) location.accuracy else 0f,
+                t = location.time.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            )
+        )
     }
 
     private fun stopUpdates() {

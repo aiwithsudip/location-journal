@@ -12,11 +12,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class LiveFix(val lat: Double, val lng: Double, val accuracy: Float, val t: Long)
+
 @Singleton
 class TrackingController @Inject constructor(@ApplicationContext private val context: Context) {
     private val prefs = context.getSharedPreferences("tracking_state", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(readPersisted())
     val state: StateFlow<TrackingState> = _state.asStateFlow()
+    private val _live = MutableStateFlow<LiveFix?>(null)
+    val live: StateFlow<LiveFix?> = _live.asStateFlow()
+
+    fun publishLive(fix: LiveFix) {
+        if (fix.lat.isFinite() && fix.lng.isFinite()) _live.value = fix
+    }
+
+    fun clearLive() {
+        _live.value = null
+    }
 
     fun current(): TrackingState = _state.value
 

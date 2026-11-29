@@ -1,6 +1,6 @@
 # Location journal
 
-A private, offline-first Android journal for the places you go. Version 2.0.0 is a native
+A private, offline-first Android journal for the places you go. Version 2.1.0 is a native
 Kotlin/Jetpack Compose app. It records GPS points while you choose to track, derives visits and
 frequent places, keeps photos and notes, and exports your own data. There is no account, backend,
 analytics, or upload.
@@ -30,6 +30,12 @@ packaged in the APK and are not the app interface.
   `points.json` and legacy IndexedDB stores.
 - Reels with local bundled clips, likes, saves, views, comments, share/reshare counters, mute, and
   playback through Media3. These interactions stay on-device.
+- The app opens on a full-screen map. A draggable trip sheet holds start, pause, stop, save fix, follow, camera, and the night flashlight.
+- The live position stays on the route while tracking. Follow holds on you until you pan the map.
+- Photo caption, label, and favorite can be edited. The camera on the trip sheet keeps a copy and, when a live fix exists, stamps that location.
+- When a stay ends, the app asks once for a name and category. With auto photo on, that same prompt offers a picture and does not take one by itself.
+- Insights count the whole journal. Search covers places, stay notes, photo captions, and journal entries.
+- On open, the app reads `update.json` from this repository. A newer `versionCode` shows an update screen. Download and install uses the GitHub release APK and asks you to confirm in the system installer.
 - Night-only flashlight control from 8:00 PM until 6:00 AM, using the camera torch API. It turns itself off when the app stops
   or the callback reports the torch unavailable.
 - Distance units, theme, tracking/stay thresholds, visible rings, follow-on-start, optional auto
@@ -89,6 +95,10 @@ machine, backup validation/round-trip, GPX/CSV output, and legacy point/IndexedD
 integration tests verify visit rebuilds, place statistics, and the privacy exclusion window.
 Connected tests require a running device or emulator.
 
+## Updates
+
+`update.json` at the repository root is the update catalog. Publish a release, then set `versionCode` higher than the installed app and point `apkUrl` at that release's `location-journal.apk`. The installed app compares `versionCode` only. The same debug signing key must be kept so Android can install the new package over the old one.
+
 ## Migration from 1.4.2
 
 On first launch after upgrade, the app reads `filesDir/points.json`, then uses an unattached,
@@ -105,9 +115,6 @@ native point data was available. Keep an old JSON backup if you need an exact hi
 
 - Map tiles require network access; there is no bundled offline tile set.
 - The reels catalog is local and does not connect to a social service.
-- Insights and some history lists use bounded recent views, so very large datasets show the most
-  recent items rather than unbounded totals.
-- Photo caption/label/favorite editing is display-only in this version; import, matching, and
-  attachment work.
+- A 1.4.x JSON backup restores route points and photo copies from the `data` field. Stay titles are applied when the stay id still matches.
 - The flashlight depends on device hardware and can be reported unavailable when the camera is in
   use.
