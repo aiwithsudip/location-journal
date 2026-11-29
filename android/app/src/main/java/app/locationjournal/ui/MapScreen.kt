@@ -364,7 +364,7 @@ fun MapScreen(viewModel: JournalViewModel) {
 }
 
 internal fun buildMap(context: Context): MapView {
-    Configuration.getInstance().userAgentValue = "LocationJournal/2.2.0 ${context.packageName}"
+    Configuration.getInstance().userAgentValue = "LocationJournal/2.3.0 ${context.packageName}"
     Configuration.getInstance().osmdroidBasePath = File(context.cacheDir, "osmdroid")
     Configuration.getInstance().osmdroidTileCache = File(File(context.cacheDir, "osmdroid"), "tiles")
     return MapView(context).apply {

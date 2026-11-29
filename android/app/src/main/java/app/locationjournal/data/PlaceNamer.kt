@@ -57,7 +57,7 @@ class PlaceNamer @Inject constructor() {
             requestMethod = "GET"
             connectTimeout = 8_000
             readTimeout = 8_000
-            setRequestProperty("User-Agent", "LocationJournal/2.2.0 (https://github.com/aiwithsudip/location-journal)")
+            setRequestProperty("User-Agent", "LocationJournal/2.3.0 (https://github.com/aiwithsudip/location-journal)")
             setRequestProperty("Accept", "application/json")
         }
         return try {

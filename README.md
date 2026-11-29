@@ -1,6 +1,6 @@
 # Location journal
 
-A private, offline-first Android journal for the places you go. Version 2.2.0 is a native
+A private, offline-first Android journal for the places you go. Version 2.3.0 is a native
 Kotlin/Jetpack Compose app. It records GPS points while you choose to track, derives visits and
 frequent places, keeps photos and notes, and exports your own data. There is no account, backend,
 analytics, or upload.
@@ -100,7 +100,7 @@ Connected tests require a running device or emulator.
 
 ## Updates
 
-`update.json` at the repository root is the update catalog. Publish a release, then set `versionCode` higher than the installed app and point `apkUrl` at that release's `location-journal.apk`. The installed app compares `versionCode` only. The same debug signing key must be kept so Android can install the new package over the old one. Version 1.4.0 was signed with an older key, so 2.2.0 cannot replace that install. Save a JSON backup, uninstall 1.4.0, install 2.2.0, then restore the backup.
+`update.json` at the repository root is the update catalog. Publish a release, then set `versionCode` higher than the installed app and point `apkUrl` at that release's `location-journal.apk`. The installed app compares `versionCode` only. The same debug signing key must be kept so Android can install the new package over the old one. Version 1.4.0 was signed with an older key, so 2.3.0 cannot replace that install. Save a JSON backup, uninstall 1.4.0, install 2.3.0, then restore the backup.
 
 ## Migration from 1.4.2
 

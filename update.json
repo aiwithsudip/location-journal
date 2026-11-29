@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "2.2.0",
-  "apkUrl": "https://github.com/aiwithsudip/location-journal/releases/download/v2.2.0/location-journal.apk",
-  "notes": "OpenStreetMap home, photo pins with descriptions, your own reels, a Google Maps link you can paste, and privacy details in Settings."
+  "versionCode": 13,
+  "versionName": "2.3.0",
+  "apkUrl": "https://github.com/aiwithsudip/location-journal/releases/download/v2.3.0/location-journal.apk",
+  "notes": "The home opens as a sentence about your day. The map is its own page. Stopping a walk no longer closes the app."
 }

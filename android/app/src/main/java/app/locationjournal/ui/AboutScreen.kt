@@ -20,7 +20,7 @@ import androidx.navigation.NavController
 @Composable
 fun AboutScreen(nav: NavController) {
     InfoPage(nav, "About this app") {
-        Text("Location journal 2.2.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Location journal 2.3.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("A private journal of where you go, what you stay for, and the photos you keep with those places.")
         Text("The map is OpenStreetMap, the same free map used in version 1.4.0. Tiles and suggested place names come from OpenStreetMap. There is no map account and no paid map key.")
         Text("Photos and videos you add become reels you can swipe through later. The sample reels that ship with the app stay on the device. Nothing is uploaded.")
