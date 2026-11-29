@@ -10,7 +10,9 @@ import app.locationjournal.data.JournalEntryEntity
 import app.locationjournal.data.JournalRepository
 import app.locationjournal.data.LegacyImporter
 import app.locationjournal.data.PhotoImporter
+import app.locationjournal.data.PlaceNamer
 import app.locationjournal.data.ReelMediaStore
+import app.locationjournal.data.VideoReelImporter
 import app.locationjournal.data.ReelMedia
 import app.locationjournal.domain.OpenVisit
 import app.locationjournal.domain.currentlyOpenVisitIds
@@ -45,6 +47,8 @@ class JournalViewModel @Inject constructor(
     val torch: TorchController,
     val legacyImporter: LegacyImporter,
     val reelMediaStore: ReelMediaStore,
+    val placeNamer: PlaceNamer,
+    val videoReels: VideoReelImporter,
 ) : ViewModel() {
     private val _selectedDay = MutableStateFlow(dayKey(System.currentTimeMillis()))
     val selectedDay: StateFlow<String> = _selectedDay
@@ -65,6 +69,7 @@ class JournalViewModel @Inject constructor(
 
     private var visitsPrimed = false
     private var previouslyOpen = emptySet<String>()
+    private val nameRequests = mutableSetOf<String>()
 
     val settings = repository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val trackingState = tracking.state.stateIn(viewModelScope, SharingStarted.Eagerly, tracking.current())
@@ -97,6 +102,8 @@ class JournalViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val photos = repository.observePhotos()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val userReels = repository.observeUserReels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val entries = repository.observeEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val reelStates = repository.observeReelStates()
@@ -124,6 +131,12 @@ class JournalViewModel @Inject constructor(
                 if (closed.isNotEmpty() && _stayPrompt.value == null) {
                     val visit = visits.firstOrNull { it.id == closed.last() } ?: return@collect
                     _stayPrompt.value = StayPrompt(visit.id, visit.placeId, settings.value.autoPhoto)
+                    if (visit.title.isNullOrBlank() && nameRequests.add(visit.id)) {
+                        viewModelScope.launch {
+                            val suggested = runCatching { placeNamer.lookup(visit.lat, visit.lng) }.getOrNull()
+                            if (!suggested.isNullOrBlank()) repository.nameStayIfBlank(visit.id, suggested)
+                        }
+                    }
                 }
             }
         }
@@ -169,8 +182,24 @@ class JournalViewModel @Inject constructor(
                 _message.emit("Photos could not be imported: ${it.message ?: "unknown error"}")
                 return@launch
             }
-            _message.emit("Imported ${result.imported} photos; ${result.duplicates} duplicates skipped.")
+            val reelNote = if (result.imported > 0) " They are in Reels." else ""
+            _message.emit("Imported ${result.imported} photos; ${result.duplicates} duplicates skipped.$reelNote")
         }
+    }
+
+    fun importVideo(uri: Uri) {
+        val live = tracking.live.value
+        viewModelScope.launch {
+            val message = runCatching { videoReels.import(uri, live?.lat, live?.lng) }.getOrElse {
+                "That video could not be added: ${it.message ?: "unknown error"}"
+            }
+            _message.emit(message)
+        }
+    }
+
+    fun deleteUserReel(id: String) = viewModelScope.launch {
+        repository.deleteUserReel(id)
+        _message.emit("Reel removed. The original in your gallery stays.")
     }
 
     fun updatePhoto(id: String, caption: String, label: String, favorite: Boolean) = viewModelScope.launch {

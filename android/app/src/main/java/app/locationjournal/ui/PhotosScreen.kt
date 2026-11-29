@@ -53,6 +53,8 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
     var attachExpanded by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PhotoEntity?>(null) }
     var pendingDelete by remember { mutableStateOf<PhotoEntity?>(null) }
+    var openPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris: List<Uri> ->
         viewModel.importPhotos(uris)
@@ -72,7 +74,7 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Photos", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(
-            "Imported photos stay on this device. Select photos to attach them to a recent visit.",
+            "A photo stays on this device, with its description, and also appears in Reels. Tap a photo for the full picture.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -128,8 +130,8 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
                         photo.appPath?.let { path ->
                             AndroidView(
                                 modifier = Modifier.fillMaxWidth().height(160.dp),
-                                factory = { context ->
-                                    ImageView(context).apply {
+                                factory = { viewContext ->
+                                    ImageView(viewContext).apply {
                                         scaleType = ImageView.ScaleType.CENTER_CROP
                                         contentDescription = photo.name
                                     }
@@ -138,6 +140,7 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
                                     val options = BitmapFactory.Options().apply { inSampleSize = 2 }
                                     val bitmap = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull()
                                     imageView.setImageBitmap(bitmap)
+                                    imageView.setOnClickListener { openPhoto = photo }
                                 },
                             )
                         } ?: Text(
@@ -150,17 +153,19 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            "Caption: ${photo.caption?.takeIf { it.isNotBlank() } ?: "none"} · Label: ${photo.label?.takeIf { it.isNotBlank() } ?: "none"}",
+                            photo.caption?.takeIf { it.isNotBlank() } ?: "No description yet",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            "${if (photo.favorite) "Favorite" else "Not favorite"} · " +
-                                "place: ${if (photo.placeId == null) "no" else "yes"} · visit: ${if (photo.visitId == null) "no" else "yes"}",
+                            "${if (photo.favorite) "Favorite" else "Not favorite"} · label ${photo.label?.takeIf { it.isNotBlank() } ?: "none"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(modifier = Modifier.weight(1f), onClick = { openPhoto = photo }) { Text("Details") }
                             OutlinedButton(modifier = Modifier.weight(1f), onClick = { editing = photo }) { Text("Edit") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 modifier = Modifier.weight(1f),
                                 enabled = photo.lat != null && photo.lng != null,
@@ -183,6 +188,20 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
         }
     }
 
+    openPhoto?.let { photo ->
+        PhotoStage(
+            photo = photo,
+            onDismiss = { openPhoto = null },
+            onSaveDescription = { text ->
+                viewModel.updatePhoto(photo.id, text, photo.label.orEmpty(), photo.favorite)
+                openPhoto = null
+            },
+            onCopyLocation = { lat, lng ->
+                if (copyLocationLink(context, lat, lng) == null) viewModel.report("That location could not be copied.")
+                else viewModel.report("Location copied. Paste it in a message. It opens in Google Maps.")
+            },
+        )
+    }
     editing?.let { photo ->
         PhotoEditor(
             photo = photo,

@@ -18,7 +18,7 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): JournalDatabase =
         Room.databaseBuilder(context, JournalDatabase::class.java, "journal.db")
-            .addMigrations(JournalDatabase.MIGRATION_1_2)
+            .addMigrations(JournalDatabase.MIGRATION_1_2, JournalDatabase.MIGRATION_2_3)
             .build()
 
     @Provides

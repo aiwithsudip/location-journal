@@ -27,6 +27,7 @@ class JournalRepository @Inject constructor(
     private val photoDao = database.photoDao()
     private val entryDao = database.entryDao()
     private val reelDao = database.reelDao()
+    private val userReelDao = database.userReelDao()
 
     val settings: Flow<AppSettings> = preferences.settings
 
@@ -36,6 +37,7 @@ class JournalRepository @Inject constructor(
     fun observeRecentVisits(limit: Int): Flow<List<VisitEntity>> = visitDao.observeRecent(limit)
     fun observePlaces(): Flow<List<PlaceEntity>> = placeDao.observeAll()
     fun observePhotos(): Flow<List<PhotoEntity>> = photoDao.observeAll()
+    fun observeUserReels(): Flow<List<UserReelEntity>> = userReelDao.observeAll()
     fun observeEntries(): Flow<List<JournalEntryEntity>> = entryDao.observeAll()
     fun observeReelStates(): Flow<List<ReelStateEntity>> = reelDao.observeStates()
     fun observeReelComments(reelId: String): Flow<List<ReelCommentEntity>> = reelDao.observeComments(reelId)
@@ -200,6 +202,25 @@ class JournalRepository @Inject constructor(
         photoDao.delete(id)
     }
 
+    suspend fun nameStayIfBlank(visitId: String, name: String) {
+        if (name.isBlank()) return
+        val visit = visitDao.byId(visitId) ?: return
+        if (!visit.title.isNullOrBlank()) return
+        visitDao.setTitle(visitId, name)
+        val place = placeDao.byId(visit.placeId) ?: return
+        val current = place.name
+        if (current.isNullOrBlank() || current.startsWith("Place near")) {
+            updatePlace(place.copy(name = name))
+        }
+    }
+
+    suspend fun upsertUserReel(reel: UserReelEntity) = userReelDao.upsert(reel)
+
+    suspend fun deleteUserReel(id: String) {
+        userReelDao.byId(id)?.mediaPath?.let { path -> runCatching { File(path).delete() } }
+        userReelDao.delete(id)
+    }
+
     suspend fun nameStay(visitId: String, placeId: String, name: String, category: String) {
         if (name.isNotBlank()) setVisitTitle(visitId, name)
         val place = placeDao.byId(placeId) ?: return
@@ -291,6 +312,7 @@ class JournalRepository @Inject constructor(
     suspend fun deletePoint(id: String) = pointDao.deleteByIds(listOf(id))
     suspend fun deleteVisit(id: String) = visitDao.delete(id)
     suspend fun clearAllData() {
+        val clips = userReelDao.all()
         database.withTransaction {
             pointDao.deleteAll()
             visitDao.deleteAll()
@@ -299,7 +321,9 @@ class JournalRepository @Inject constructor(
             entryDao.deleteAll()
             reelDao.deleteComments()
             reelDao.deleteStates()
+            userReelDao.deleteAll()
         }
+        clips.forEach { runCatching { File(it.mediaPath).delete() } }
     }
 
     suspend fun snapshot(): BackupSnapshot = BackupSnapshot(

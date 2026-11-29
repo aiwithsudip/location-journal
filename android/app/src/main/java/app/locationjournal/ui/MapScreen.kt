@@ -3,12 +3,15 @@ package app.locationjournal.ui
 import android.content.Context
 import android.net.ConnectivityManager
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -17,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,10 +29,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.locationjournal.data.PhotoEntity
 import app.locationjournal.data.PointEntity
 import app.locationjournal.data.VisitEntity
 import app.locationjournal.domain.formatClock
@@ -40,6 +47,7 @@ import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.GeoPoint as OsmPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
@@ -71,13 +79,21 @@ fun RouteMap(
     fitKey: String,
     onUserMoved: () -> Unit,
     onVisit: (VisitEntity) -> Unit,
+    photos: List<PhotoEntity> = emptyList(),
+    onPhoto: (PhotoEntity) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val camera = remember { MapCamera() }
     val moved = rememberUpdatedState(onUserMoved)
     val visited = rememberUpdatedState(onVisit)
+    val photoClick = rememberUpdatedState(onPhoto)
+    var pinTick by remember { mutableIntStateOf(0) }
+    val pins = remember(context) { PhotoPinCache(context) { pinTick += 1 } }
+    DisposableEffect(pins) { onDispose { pins.close() } }
+    Box(modifier) {
     AndroidView(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             buildMap(ctx).apply {
                 addMapListener(object : MapListener {
@@ -94,7 +110,7 @@ fun RouteMap(
             val mode = if (satellite) "sat" else "street"
             if (camera.tileMode != mode) {
                 camera.tileMode = mode
-                map.setTileSource(if (satellite) TileSourceFactory.USGS_SAT else TileSourceFactory.MAPNIK)
+                map.setTileSource(if (satellite) TileSourceFactory.USGS_SAT else streetTiles())
             }
             if (camera.dayKey != fitKey) {
                 camera.dayKey = fitKey
@@ -131,6 +147,16 @@ fun RouteMap(
             }
             live?.let {
                 map.overlays.add(marker(map, OsmPoint(it.lat, it.lng), "You") {})
+            }
+            val refreshPins = pinTick
+            if (refreshPins >= 0) {
+                photos.forEach { photo ->
+                    val lat = photo.lat ?: return@forEach
+                    val lng = photo.lng ?: return@forEach
+                    val path = photo.appPath ?: return@forEach
+                    if (!File(path).exists()) return@forEach
+                    map.overlays.add(photoPin(map, OsmPoint(lat, lng), pins.icon(path)) { photoClick.value(photo) })
+                }
             }
             focus?.let {
                 map.overlays.add(marker(map, OsmPoint(it.lat, it.lng), it.label) {})
@@ -177,6 +203,17 @@ fun RouteMap(
             map.invalidate()
         },
     )
+        Text(
+            "© OpenStreetMap",
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
 }
 
 @Composable
@@ -200,6 +237,9 @@ fun MapScreen(viewModel: JournalViewModel) {
             @Suppress("DEPRECATION") manager.activeNetworkInfo?.isConnected == true
         }.getOrDefault(false)
     }
+    val photos by viewModel.photos.collectAsState()
+    val dayPhotos = photos.filter { photo -> photo.t == null || app.locationjournal.domain.dayKey(photo.t) == day }
+    var openPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
     val track = points.filter { it.kind == "sample" }.ifEmpty { points }
 
     LaunchedEffect(playing, track.size, speed) {
@@ -250,7 +290,28 @@ fun MapScreen(viewModel: JournalViewModel) {
             fitKey = day,
             onUserMoved = {},
             onVisit = { selectedVisit = it },
+            photos = dayPhotos,
+            onPhoto = { openPhoto = it },
             modifier = Modifier.fillMaxSize().weight(1f),
+        )
+    }
+
+    openPhoto?.let { photo ->
+        val context = LocalContext.current
+        PhotoStage(
+            photo = photo,
+            onDismiss = { openPhoto = null },
+            onSaveDescription = { text ->
+                viewModel.updatePhoto(photo.id, text, photo.label.orEmpty(), photo.favorite)
+                openPhoto = null
+            },
+            onCopyLocation = { lat, lng ->
+                if (copyLocationLink(context, lat, lng) == null) {
+                    viewModel.report("That location could not be copied.")
+                } else {
+                    viewModel.report("Location copied. Paste it in a message. It opens in Google Maps.")
+                }
+            },
         )
     }
 
@@ -271,11 +332,11 @@ fun MapScreen(viewModel: JournalViewModel) {
 }
 
 internal fun buildMap(context: Context): MapView {
-    Configuration.getInstance().userAgentValue = context.packageName
+    Configuration.getInstance().userAgentValue = "LocationJournal/2.2.0 ${context.packageName}"
     Configuration.getInstance().osmdroidBasePath = File(context.cacheDir, "osmdroid")
     Configuration.getInstance().osmdroidTileCache = File(File(context.cacheDir, "osmdroid"), "tiles")
     return MapView(context).apply {
-        setTileSource(TileSourceFactory.MAPNIK)
+        setTileSource(streetTiles())
         setMultiTouchControls(true)
         controller.setZoom(15.0)
         setBuiltInZoomControls(false)
@@ -284,6 +345,24 @@ internal fun buildMap(context: Context): MapView {
         tag = View.NO_ID
     }
 }
+
+private fun streetTiles() = XYTileSource(
+    "OpenStreetMap",
+    0,
+    19,
+    256,
+    ".png",
+    arrayOf("https://tile.openstreetmap.org/"),
+    "© OpenStreetMap contributors",
+)
+
+private fun photoPin(map: MapView, point: OsmPoint, icon: android.graphics.drawable.Drawable, onClick: () -> Unit): Marker =
+    Marker(map).apply {
+        position = point
+        this.icon = icon
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+        setOnMarkerClickListener { _, _ -> onClick(); true }
+    }
 
 private fun marker(map: MapView, point: OsmPoint, title: String, onClick: () -> Unit): Marker =
     Marker(map).apply {

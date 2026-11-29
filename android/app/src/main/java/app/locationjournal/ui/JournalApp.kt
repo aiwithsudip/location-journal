@@ -98,6 +98,8 @@ fun JournalApp() {
                 composable("journal") { JournalEntriesScreen(viewModel) }
                 composable("insights") { InsightsScreen(viewModel) }
                 composable("settings") { SettingsScreen(viewModel, nav) }
+                composable("about") { AboutScreen(nav) }
+                composable("privacy") { PrivacyScreen(nav) }
                 composable("reels") { ReelsScreen(viewModel) }
                 composable(
                     "place/{placeId}",

@@ -1,6 +1,6 @@
 # Location journal
 
-A private, offline-first Android journal for the places you go. Version 2.1.0 is a native
+A private, offline-first Android journal for the places you go. Version 2.2.0 is a native
 Kotlin/Jetpack Compose app. It records GPS points while you choose to track, derives visits and
 frequent places, keeps photos and notes, and exports your own data. There is no account, backend,
 analytics, or upload.
@@ -30,7 +30,10 @@ packaged in the APK and are not the app interface.
   `points.json` and legacy IndexedDB stores.
 - Reels with local bundled clips, likes, saves, views, comments, share/reshare counters, mute, and
   playback through Media3. These interactions stay on-device.
-- The app opens on a full-screen map. A draggable trip sheet holds start, pause, stop, save fix, follow, camera, and the night flashlight.
+- The home map uses the free OpenStreetMap tiles from version 1.4.0 and takes 80% of the screen. The trip controls sit in the other 20%. An unnamed stay can take a place name from OpenStreetMap.
+- Photos with a location show as small pictures on the map. Tap one and the photo opens on 80% of the screen, with its description.
+- Copy location puts a Google Maps link on the clipboard. Paste it into a message so someone else can open that point.
+- Photos and videos you add become reels beside the sample clips. Settings includes About and Privacy and security.
 - The live position stays on the route while tracking. Follow holds on you until you pan the map.
 - Photo caption, label, and favorite can be edited. The camera on the trip sheet keeps a copy and, when a live fix exists, stamps that location.
 - When a stay ends, the app asks once for a name and category. With auto photo on, that same prompt offers a picture and does not take one by itself.
@@ -47,9 +50,9 @@ packaged in the APK and are not the app interface.
 - Background location is optional and only needed to keep tracking while the screen is off.
 - Location, photos, notes, and settings are stored locally in Room and DataStore. Android backup and
   device transfer are explicitly disabled for app data.
-- No reverse geocoding or third-party network request is made for journal data. The only network use
-  is fetching map tiles from OpenStreetMap when you open the map.
-- Reels media is bundled in the APK; reels state and comments are local.
+- Map tiles come from OpenStreetMap while you are online. When a stay ends and you have not named it, that stay’s coordinates may be sent to OpenStreetMap’s public place-name service. A name you type is kept. Opening the app also checks GitHub for a newer version. Neither request includes notes or photos.
+- Copy location writes a Google Maps link to the clipboard only. It leaves the phone when you paste it.
+- Sample reels are bundled in the APK. Photos and videos you add are copied into app storage and shown as reels. Likes and comments stay on the device.
 
 ## Architecture
 
@@ -64,7 +67,7 @@ Single `:app` module with package boundaries:
 - `ui/` — Compose/Navigation screens, `JournalViewModel`, theme, and permission helpers.
 - `di/` — Hilt singleton graph.
 
-Room version 2 includes exported schemas under `android/app/schemas`. Hilt, KSP, Coroutines/Flow,
+Room version 3 includes exported schemas under `android/app/schemas`. Hilt, KSP, Coroutines/Flow,
 WorkManager dependencies, Navigation Compose, and Media3 are used where appropriate.
 
 ## Build
@@ -97,7 +100,7 @@ Connected tests require a running device or emulator.
 
 ## Updates
 
-`update.json` at the repository root is the update catalog. Publish a release, then set `versionCode` higher than the installed app and point `apkUrl` at that release's `location-journal.apk`. The installed app compares `versionCode` only. The same debug signing key must be kept so Android can install the new package over the old one.
+`update.json` at the repository root is the update catalog. Publish a release, then set `versionCode` higher than the installed app and point `apkUrl` at that release's `location-journal.apk`. The installed app compares `versionCode` only. The same debug signing key must be kept so Android can install the new package over the old one. Version 1.4.0 was signed with an older key, so 2.2.0 cannot replace that install. Save a JSON backup, uninstall 1.4.0, install 2.2.0, then restore the backup.
 
 ## Migration from 1.4.2
 

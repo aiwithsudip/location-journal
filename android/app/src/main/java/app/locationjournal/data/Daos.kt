@@ -191,3 +191,24 @@ interface ReelDao {
     @Query("DELETE FROM reel_states")
     suspend fun deleteStates()
 }
+
+@Dao
+interface UserReelDao {
+    @Query("SELECT * FROM user_reels ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<UserReelEntity>>
+
+    @Query("SELECT * FROM user_reels")
+    suspend fun all(): List<UserReelEntity>
+
+    @Query("SELECT * FROM user_reels WHERE id = :id")
+    suspend fun byId(id: String): UserReelEntity?
+
+    @Upsert
+    suspend fun upsert(reel: UserReelEntity)
+
+    @Query("DELETE FROM user_reels WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM user_reels")
+    suspend fun deleteAll()
+}

@@ -84,6 +84,14 @@ fun PlaceDetailScreen(viewModel: JournalViewModel, placeId: String, nav: NavCont
             Column(Modifier.padding(16.dp)) {
                 SectionTitle("Place details")
                 DetailRow("Coordinates", String.format(Locale.US, "%.5f, %.5f", place.lat, place.lng))
+                val context = androidx.compose.ui.platform.LocalContext.current
+                OutlinedButton(onClick = {
+                    if (copyLocationLink(context, place.lat, place.lng) == null) {
+                        viewModel.report("That location could not be copied.")
+                    } else {
+                        viewModel.report("Location copied. Paste it in a message. It opens in Google Maps.")
+                    }
+                }) { Text("Copy location") }
                 DetailRow("Visits", "${place.visitCount} · ${formatDuration(place.totalDurationMs)} total")
                 DetailRow("First seen", if (place.firstSeen > 0L) formatDate(place.firstSeen) else "Unknown")
                 DetailRow("Last seen", if (place.lastSeen > 0L) formatDate(place.lastSeen) else "Unknown")

@@ -76,7 +76,11 @@ fun SettingsScreen(viewModel: JournalViewModel, nav: NavController) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Version 2.1.0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Version 2.2.0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(modifier = Modifier.weight(1f), onClick = { nav.navigate("about") }) { Text("About this app") }
+            FilledTonalButton(modifier = Modifier.weight(1f), onClick = { nav.navigate("privacy") }) { Text("Privacy and security") }
+        }
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

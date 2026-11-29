@@ -94,6 +94,18 @@ data class JournalEntryEntity(
     val updatedAt: Long,
 )
 
+@Entity(tableName = "user_reels")
+data class UserReelEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val title: String,
+    val caption: String,
+    val mediaPath: String,
+    val createdAt: Long,
+    val lat: Double? = null,
+    val lng: Double? = null,
+)
+
 @Entity(tableName = "reel_states")
 data class ReelStateEntity(
     @PrimaryKey val id: String,

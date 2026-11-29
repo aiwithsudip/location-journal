@@ -2,6 +2,8 @@ package app.locationjournal.ui
 
 import android.net.Uri
 import android.view.ViewGroup
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,11 +68,12 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import app.locationjournal.data.ReelMedia
 import app.locationjournal.data.ReelStateEntity
 import app.locationjournal.domain.REEL_CATALOG
-import app.locationjournal.domain.Reel
+import app.locationjournal.domain.ShowReel
+import app.locationjournal.domain.assembleReels
 import app.locationjournal.domain.formatClock
+import java.io.File
 import java.util.Locale
 
 private const val REEL_PREFS_ID = "__prefs"
@@ -80,22 +84,65 @@ fun ReelsScreen(viewModel: JournalViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mediaState = viewModel.reelMedia.collectAsState()
+    val photosState = viewModel.photos.collectAsState()
+    val clipsState = viewModel.userReels.collectAsState()
     val statesState = viewModel.reelStates.collectAsState()
-    val mediaMap = mediaState.value
     val states = statesState.value
-    val reels = REEL_CATALOG.filter { mediaMap[it.id]?.video?.exists() == true }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) viewModel.importVideo(uri)
+    }
+    fun playlistNow(): List<ShowReel> {
+        val media = mediaState.value
+        val photoReels = photosState.value.map { photo ->
+            ShowReel(
+                id = "photo:${photo.id}",
+                title = photo.caption?.takeIf { it.isNotBlank() } ?: photo.name,
+                place = photo.label?.takeIf { it.isNotBlank() } ?: "Your photo",
+                caption = photo.caption?.takeIf { it.isNotBlank() } ?: "Added from your journal.",
+                sound = "Still photo",
+                imagePath = photo.appPath,
+                time = photo.t ?: 0L,
+                userOwned = true,
+            )
+        }
+        val videoReels = clipsState.value.map { clip ->
+            ShowReel(
+                id = clip.id,
+                title = clip.title,
+                place = "Your video",
+                caption = clip.caption.ifBlank { "Added from this phone." },
+                sound = "Your video",
+                videoPath = clip.mediaPath,
+                time = clip.createdAt,
+                userOwned = true,
+            )
+        }
+        val bundled = REEL_CATALOG.map { reel ->
+            ShowReel(
+                id = reel.id,
+                title = reel.title,
+                place = reel.place,
+                caption = reel.caption,
+                sound = reel.sound,
+                videoPath = media[reel.id]?.video?.absolutePath,
+                likes = reel.likes,
+                saves = reel.saves,
+                shares = reel.shares,
+                reshares = reel.reshares,
+                views = reel.views,
+                comments = reel.comments,
+            )
+        }
+        return assembleReels(photoReels, videoReels, bundled)
+    }
+    val reels = playlistNow()
 
     val prefs = states.firstOrNull { it.id == REEL_PREFS_ID }
     val initialIndex = remember { (prefs?.index ?: 0).coerceAtLeast(0) }
     val muted = prefs?.muted ?: true
 
     val player = remember(context) { ExoPlayer.Builder(context).build() }
-    val pagerState = rememberPagerState(
-        pageCount = {
-            val current = mediaState.value
-            REEL_CATALOG.count { reel -> current[reel.id]?.video?.exists() == true }
-        },
-    )
+    val pagerState = rememberPagerState(pageCount = { playlistNow().size.coerceAtLeast(1) })
     var isPlaying by remember { mutableStateOf(false) }
     var restored by remember { mutableStateOf(false) }
     var resharedIds by remember { mutableStateOf(emptySet<String>()) }
@@ -128,10 +175,10 @@ fun ReelsScreen(viewModel: JournalViewModel) {
     LaunchedEffect(muted) { player.volume = if (muted) 0f else 1f }
 
     val activeReel = reels.getOrNull(pagerState.currentPage)
-    DisposableEffect(activeReel?.id, mediaMap) {
-        val media = activeReel?.let { mediaMap[it.id] }
-        if (media != null && media.video.exists()) {
-            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(media.video)))
+    DisposableEffect(activeReel?.id, activeReel?.videoPath) {
+        val path = activeReel?.videoPath
+        if (path != null && File(path).exists()) {
+            player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.volume = if (muted) 0f else 1f
             player.prepare()
@@ -157,11 +204,12 @@ fun ReelsScreen(viewModel: JournalViewModel) {
 
     Surface(Modifier.fillMaxSize(), color = Color.Black) {
         if (reels.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(
-                    "No local reels",
-                    "Reel videos are bundled with the app and never downloaded. Once they are available, swipe through them here.",
+                    "No reels yet",
+                    "A photo or video you add becomes a reel here. The sample clips stay on the device and are never downloaded.",
                 )
+                FilledTonalButton(onClick = { pickVideo.launch("video/*") }) { Text("Add a video") }
             }
         } else {
             VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -169,7 +217,6 @@ fun ReelsScreen(viewModel: JournalViewModel) {
                 val reelState = states.firstOrNull { it.id == reel.id }
                 ReelPage(
                     reel = reel,
-                    media = mediaMap[reel.id],
                     reelState = reelState,
                     player = player,
                     active = page == pagerState.currentPage,
@@ -179,6 +226,7 @@ fun ReelsScreen(viewModel: JournalViewModel) {
                     page = page,
                     total = reels.size,
                     viewModel = viewModel,
+                    onAddVideo = { pickVideo.launch("video/*") },
                     onToggleMute = { viewModel.setReelPrefs(page, !muted) },
                     onToggleReshare = {
                         if (reel.id in resharedIds) {
@@ -197,8 +245,7 @@ fun ReelsScreen(viewModel: JournalViewModel) {
 
 @Composable
 private fun ReelPage(
-    reel: Reel,
-    media: ReelMedia?,
+    reel: ShowReel,
     reelState: ReelStateEntity?,
     player: ExoPlayer,
     active: Boolean,
@@ -208,6 +255,7 @@ private fun ReelPage(
     page: Int,
     total: Int,
     viewModel: JournalViewModel,
+    onAddVideo: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleReshare: () -> Unit,
 ) {
@@ -229,7 +277,7 @@ private fun ReelPage(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (media != null && media.video.exists()) {
+        if (reel.videoPath != null && File(reel.videoPath).exists()) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().clickable {
                     if (active) {
@@ -249,9 +297,11 @@ private fun ReelPage(
                 },
                 update = { view -> view.player = if (active) player else null },
             )
+        } else if (!reel.imagePath.isNullOrBlank()) {
+            StillReelImage(reel.imagePath, Modifier.fillMaxSize())
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Video is not available on this device", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text("This reel is not available on this device", color = Color.White, style = MaterialTheme.typography.bodyMedium)
             }
         }
 
@@ -262,6 +312,7 @@ private fun ReelPage(
                 color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.bodySmall,
             )
+            TextButton(onClick = onAddVideo) { Text("Add a video", color = Color.White) }
         }
         IconButton(
             onClick = onToggleMute,
@@ -274,7 +325,7 @@ private fun ReelPage(
             )
         }
 
-        if (active && !isPlaying) {
+        if (active && reel.videoPath != null && !isPlaying) {
             Icon(
                 imageVector = Icons.Default.PlayArrow,
                 contentDescription = "Play",
@@ -325,7 +376,14 @@ private fun ReelPage(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(reel.title, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Sound: ${reel.sound}", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (reel.imagePath != null) "Photo reel" else "Sound: ${reel.sound}",
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (reel.userOwned && reel.videoPath != null) {
+                TextButton(onClick = { viewModel.deleteUserReel(reel.id) }) { Text("Remove this reel", color = Color.White) }
+            }
             Text(
                 reel.caption,
                 color = Color.White,
