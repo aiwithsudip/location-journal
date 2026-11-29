@@ -78,7 +78,7 @@ fun SearchScreen(viewModel: JournalViewModel, nav: NavController) {
             if (photoHits.isNotEmpty()) item { SectionTitle("Photos") }
             items(photoHits, key = { "photo-${it.id}" }) { photo ->
                 ResultCard(photo.caption?.takeIf { it.isNotBlank() } ?: photo.name, photo.label ?: "Photo") {
-                    if (viewModel.focusOnPhoto(photo)) nav.navigate("home") { launchSingleTop = true }
+                    if (viewModel.focusOnPhoto(photo)) nav.navigate("walk") { launchSingleTop = true }
                     else nav.navigate("photos")
                 }
             }

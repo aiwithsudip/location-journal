@@ -32,6 +32,16 @@ class ProductFeaturesTest {
     }
 
     @Test
+    fun aQuietDaySpeaksInOneSentence() {
+        val quiet = spokenDay(true, "Sunday", 20, 0.0, "0 m", null, null, 0, false)
+        assertEquals("Sunday evening", quiet.kicker)
+        assertEquals("Today is still quiet.", quiet.lead)
+        val walked = spokenDay(true, "Sunday", 20, 1800.0, "1.80 km", "Tea house", "46 min", 3, false)
+        assertEquals("You walked 1.80 km and stayed at Tea house.", walked.lead)
+        assertEquals("46 min there. 3 photos are ready as reels.", walked.detail)
+    }
+
+    @Test
     fun yourMediaLeadsTheReelsAndMissingFilesDropOut() {
         val photo = ShowReel("photo:1", "Gate", "Your photo", "Morning light", "Still photo", imagePath = "a.jpg", time = 20, userOwned = true)
         val older = ShowReel("photo:2", "Lane", "Your photo", "Earlier", "Still photo", imagePath = "b.jpg", time = 10, userOwned = true)

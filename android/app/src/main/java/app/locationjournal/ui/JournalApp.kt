@@ -55,15 +55,15 @@ fun JournalApp() {
             }
         }
         val items = listOf(
-            BottomItem("home", "Map") { Icon(app.locationjournal.ui.JournalIcons.Map, null) },
-            BottomItem("timeline", "Timeline") { Icon(app.locationjournal.ui.JournalIcons.List, null) },
+            BottomItem("home", "Today") { Icon(app.locationjournal.ui.JournalIcons.Home, null) },
+            BottomItem("walk", "Map") { Icon(app.locationjournal.ui.JournalIcons.Map, null) },
             BottomItem("places", "Places") { Icon(app.locationjournal.ui.JournalIcons.Place, null) },
             BottomItem("reels", "Reels") { Icon(app.locationjournal.ui.JournalIcons.Play, null) },
         )
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (current != "home" && items.any { it.route == current }) {
+                if (items.any { it.route == current }) {
                     NavigationBar {
                         items.forEach { item ->
                             NavigationBarItem(
@@ -90,6 +90,7 @@ fun JournalApp() {
             ) {
                 composable("onboarding") { OnboardingScreen(viewModel, nav) }
                 composable("home") { HomeScreen(viewModel, nav) }
+                composable("walk") { WalkScreen(viewModel, nav) }
                 composable("map") { MapScreen(viewModel) }
                 composable("timeline") { TimelineScreen(viewModel, nav) }
                 composable("places") { PlacesScreen(viewModel, nav) }

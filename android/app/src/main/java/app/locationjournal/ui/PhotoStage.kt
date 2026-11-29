@@ -55,7 +55,11 @@ fun PhotoStage(
     var bitmap by remember(photo.appPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
     val path = photo.appPath
     LaunchedEffect(path) {
-        bitmap = if (path.isNullOrBlank()) null else withContext(Dispatchers.IO) { decodeScaled(path, 1280) }
+        bitmap = if (path.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { runCatching { decodeScaled(path, 1280) }.getOrNull() }
+        }
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -93,9 +97,10 @@ fun PhotoStage(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (bitmap != null) {
+                    val image = bitmap
+                    if (image != null) {
                         Image(
-                            bitmap = bitmap!!.asImageBitmap(),
+                            bitmap = image.asImageBitmap(),
                             contentDescription = description.ifBlank { photo.name },
                             modifier = Modifier.fillMaxWidth(),
                             contentScale = ContentScale.Fit,
@@ -140,11 +145,12 @@ fun PhotoStage(
 fun StillReelImage(path: String, modifier: Modifier = Modifier) {
     var bitmap by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(path) {
-        bitmap = withContext(Dispatchers.IO) { decodeScaled(path, 1280) }
+        bitmap = withContext(Dispatchers.IO) { runCatching { decodeScaled(path, 1280) }.getOrNull() }
     }
-    if (bitmap != null) {
+    val image = bitmap
+    if (image != null) {
         Image(
-            bitmap = bitmap!!.asImageBitmap(),
+            bitmap = image.asImageBitmap(),
             contentDescription = "Photo reel",
             modifier = modifier,
             contentScale = ContentScale.Crop,

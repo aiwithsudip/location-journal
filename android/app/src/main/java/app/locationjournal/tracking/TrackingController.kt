@@ -1,7 +1,10 @@
 package app.locationjournal.tracking
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import app.locationjournal.domain.TrackingAction
 import app.locationjournal.domain.TrackingState
@@ -41,11 +44,12 @@ class TrackingController @Inject constructor(@ApplicationContext private val con
     fun stop() = dispatch(TrackingAction.STOP)
 
     fun captureFix(replaceHourly: Boolean) {
+        if (!canLocate()) return
         val intent = Intent(context, JournalTrackingService::class.java).apply {
             action = JournalTrackingService.ACTION_FIX
             putExtra(JournalTrackingService.EXTRA_REPLACE_HOURLY, replaceHourly)
         }
-        context.startForegroundService(intent)
+        deliver(intent)
     }
 
     /** Used by the service and boot receiver after Android restarts the process. */
@@ -56,6 +60,10 @@ class TrackingController @Inject constructor(@ApplicationContext private val con
 
     private fun dispatch(action: TrackingAction) {
         val next = TrackingTransitions.next(_state.value, action)
+        if (next != TrackingState.STOPPED && !canLocate()) {
+            syncFromSystem(TrackingState.STOPPED)
+            return
+        }
         prefs.edit().putString(KEY_STATE, next.name).apply()
         _state.value = next
         val intent = Intent(context, JournalTrackingService::class.java).apply {
@@ -66,9 +74,23 @@ class TrackingController @Inject constructor(@ApplicationContext private val con
                 TrackingAction.STOP -> JournalTrackingService.ACTION_STOP
             }
         }
-        if (next == TrackingState.STOPPED) context.stopService(intent)
-        else context.startForegroundService(intent)
+        // stopService() can drop a start that has not called startForeground() yet.
+        // Android then kills the process. Every action, including stop, is delivered
+        // through onStartCommand so the service can enter the foreground first.
+        deliver(intent)
     }
+
+    private fun deliver(intent: Intent) {
+        try {
+            context.startForegroundService(intent)
+        } catch (_: Exception) {
+            syncFromSystem(TrackingState.STOPPED)
+        }
+    }
+
+    private fun canLocate(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun readPersisted(): TrackingState =
         runCatching { TrackingState.valueOf(prefs.getString(KEY_STATE, null) ?: "STOPPED") }

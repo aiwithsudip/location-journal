@@ -55,15 +55,20 @@ internal class PhotoPinCache(
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val placeholder: Drawable = BitmapDrawable(context.resources, circlePlaceholder())
+    @Volatile private var closed = false
 
     fun icon(path: String): Drawable {
-        memory.get(path)?.let { return it }
-        if (path !in failed && waiting.add(path)) {
+        memory.get(path)?.let { return copyOf(it) }
+        if (!closed && path !in failed && waiting.add(path)) {
             executor.execute {
-                val raw = decodeScaled(path, 160)
-                val circled = raw?.let { circleThumb(it) }
-                if (raw != null && raw != circled) raw.recycle()
+                val circled = try {
+                    val raw = decodeScaled(path, 160)
+                    raw?.let { circleThumb(it) }
+                } catch (_: Throwable) {
+                    null
+                }
                 main.post {
+                    if (closed) return@post
                     waiting.remove(path)
                     if (circled == null) {
                         failed.add(path)
@@ -74,12 +79,18 @@ internal class PhotoPinCache(
                 }
             }
         }
-        return placeholder
+        return copyOf(placeholder)
     }
 
     fun close() {
+        closed = true
+        waiting.clear()
         executor.shutdownNow()
+        main.removeCallbacksAndMessages(null)
     }
+
+    private fun copyOf(drawable: Drawable): Drawable =
+        drawable.constantState?.newDrawable()?.mutate() ?: drawable
 
     private fun circlePlaceholder(): Bitmap {
         val size = 128

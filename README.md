@@ -30,7 +30,7 @@ packaged in the APK and are not the app interface.
   `points.json` and legacy IndexedDB stores.
 - Reels with local bundled clips, likes, saves, views, comments, share/reshare counters, mute, and
   playback through Media3. These interactions stay on-device.
-- The home map uses the free OpenStreetMap tiles from version 1.4.0 and takes 80% of the screen. The trip controls sit in the other 20%. An unnamed stay can take a place name from OpenStreetMap.
+- Home opens as a sentence about the day: where you walked, where you stayed, and the latest photo. Start walking opens the map and begins tracking. The map uses the free OpenStreetMap tiles from version 1.4.0. An unnamed stay can take a place name from OpenStreetMap.
 - Photos with a location show as small pictures on the map. Tap one and the photo opens on 80% of the screen, with its description.
 - Copy location puts a Google Maps link on the clipboard. Paste it into a message so someone else can open that point.
 - Photos and videos you add become reels beside the sample clips. Settings includes About and Privacy and security.

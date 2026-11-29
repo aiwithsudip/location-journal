@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -41,6 +42,8 @@ class JournalTrackingService : Service() {
     private lateinit var locations: LocationManager
     private var listener: LocationListener? = null
     private var updatesRunning = false
+    private var updateTicket = 0
+    private var destroyed = false
     private var notificationState: TrackingState = TrackingState.STOPPED
     private var lastSampleTime = 0L
     private var lastHour = ""
@@ -54,6 +57,13 @@ class JournalTrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
+        if (action == ACTION_STOP) notificationState = TrackingState.STOPPED
+        // A startForegroundService() that never reaches startForeground() crashes the app.
+        if (!enterForeground()) {
+            controller.syncFromSystem(TrackingState.STOPPED)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (action) {
             ACTION_STOP -> {
                 stopUpdates()
@@ -67,67 +77,85 @@ class JournalTrackingService : Service() {
                 stopUpdates()
                 controller.syncFromSystem(TrackingState.PAUSED)
                 notificationState = TrackingState.PAUSED
-                startForeground(NOTICE_ID, buildNotification())
+                enterForeground()
                 return START_NOT_STICKY
             }
             ACTION_RESUME -> {
                 controller.syncFromSystem(TrackingState.RUNNING)
                 notificationState = TrackingState.RUNNING
-                startForeground(NOTICE_ID, buildNotification())
+                enterForeground()
                 startUpdates()
                 return START_STICKY
             }
             ACTION_FIX -> {
                 notificationState = controller.current().takeIf { it != TrackingState.STOPPED } ?: TrackingState.RUNNING
-                startForeground(NOTICE_ID, buildNotification())
+                enterForeground()
                 val replace = intent?.getBooleanExtra(EXTRA_REPLACE_HOURLY, false) ?: false
                 requestSingleFix(replace)
                 return if (controller.current() == TrackingState.RUNNING) START_STICKY else START_NOT_STICKY
             }
             else -> {
                 notificationState = TrackingState.RUNNING
-                startForeground(NOTICE_ID, buildNotification())
+                enterForeground()
                 startUpdates()
                 return START_STICKY
             }
         }
     }
 
+    private fun enterForeground(): Boolean = try {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTICE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } else {
+            startForeground(NOTICE_ID, notification)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     @SuppressLint("MissingPermission")
     private fun startUpdates() {
-        if (updatesRunning || !hasLocationPermission()) {
-            if (!hasLocationPermission()) {
-                controller.syncFromSystem(TrackingState.STOPPED)
-                notificationState = TrackingState.STOPPED
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+        if (updatesRunning) return
+        if (!hasLocationPermission()) {
+            controller.syncFromSystem(TrackingState.STOPPED)
+            notificationState = TrackingState.STOPPED
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
             return
         }
+        val ticket = ++updateTicket
         scope.launch {
             val settings = repository.settings.first()
+            if (ticket != updateTicket || destroyed || !hasLocationPermission()) return@launch
             val provider = bestProvider() ?: return@launch
             val interval = settings.sampleIntervalSeconds * 1000L
-            listener = LocationListener { location -> onLocation(location, interval) }
+            val active = LocationListener { location -> onLocation(location, interval) }
             try {
                 locations.getLastKnownLocation(provider)?.let { publishLive(it) }
-                locations.requestLocationUpdates(provider, interval, 5f, listener!!, Looper.getMainLooper())
+                locations.requestLocationUpdates(provider, interval, 5f, active, Looper.getMainLooper())
+                listener = active
                 updatesRunning = true
             } catch (_: SecurityException) {
                 controller.syncFromSystem(TrackingState.STOPPED)
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+            } catch (_: IllegalArgumentException) {
+                updatesRunning = false
             }
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun requestSingleFix(replaceHourly: Boolean) {
-        if (!hasLocationPermission()) return
+        if (!hasLocationPermission() || destroyed) return
         scope.launch {
+            if (destroyed) return@launch
             val provider = bestProvider() ?: return@launch
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 locations.getCurrentLocation(provider, null, applicationContext.mainExecutor) { location ->
-                    if (location != null) onLocation(location, 0L, replaceHourly)
+                    if (!destroyed && location != null) onLocation(location, 0L, replaceHourly)
                 }
             } else {
                 val oneShot = object : LocationListener {
@@ -181,7 +209,8 @@ class JournalTrackingService : Service() {
     }
 
     private fun stopUpdates() {
-        listener?.let { locations.removeUpdates(it) }
+        updateTicket++
+        listener?.let { runCatching { locations.removeUpdates(it) } }
         listener = null
         updatesRunning = false
     }
@@ -232,7 +261,7 @@ class JournalTrackingService : Service() {
     }
 
     private fun actionIntent(action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getService(
+        PendingIntent.getForegroundService(
             this,
             requestCode,
             Intent(this, JournalTrackingService::class.java).setAction(action),
@@ -240,6 +269,7 @@ class JournalTrackingService : Service() {
         )
 
     override fun onDestroy() {
+        destroyed = true
         stopUpdates()
         job.cancel()
         super.onDestroy()

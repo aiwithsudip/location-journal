@@ -35,6 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.locationjournal.data.PhotoEntity
 import app.locationjournal.data.PointEntity
 import app.locationjournal.data.VisitEntity
@@ -89,13 +92,34 @@ fun RouteMap(
     val visited = rememberUpdatedState(onVisit)
     val photoClick = rememberUpdatedState(onPhoto)
     var pinTick by remember { mutableIntStateOf(0) }
+    var mapLaidOut by remember { mutableStateOf(false) }
     val pins = remember(context) { PhotoPinCache(context) { pinTick += 1 } }
+    val mapRef = remember { arrayOfNulls<MapView>(1) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(pins) { onDispose { pins.close() } }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val map = mapRef[0] ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching { map.onResume() }
+                Lifecycle.Event.ON_PAUSE -> runCatching { map.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     Box(modifier) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             buildMap(ctx).apply {
+                mapRef[0] = this
+                addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                    val ready = view.width >= 64 && view.height >= 64
+                    if (ready != mapLaidOut) mapLaidOut = ready
+                }
+                onResume()
                 addMapListener(object : MapListener {
                     override fun onScroll(event: ScrollEvent?): Boolean {
                         if (!camera.programmatic) moved.value()
@@ -105,6 +129,11 @@ fun RouteMap(
                     override fun onZoom(event: ZoomEvent?): Boolean = false
                 })
             }
+        },
+        onRelease = { map ->
+            mapRef[0] = null
+            runCatching { map.onPause() }
+            // osmdroid detaches from onDetachedFromWindow. A second onDetach recycles tiles mid-draw.
         },
         update = { map ->
             val mode = if (satellite) "sat" else "street"
@@ -191,10 +220,13 @@ fun RouteMap(
                         camera.userMoved = true
                     }
                 }
-                !camera.userMoved && !camera.didFit && geo.isNotEmpty() -> {
+                !camera.userMoved && !camera.didFit && geo.isNotEmpty() && mapLaidOut -> {
                     camera.didFollowZoom = false
                     camera.programmatic = true
-                    map.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPointsSafe(geo), false, 64)
+                    val pad = minOf(48, map.width / 10, map.height / 10).coerceAtLeast(0)
+                    runCatching {
+                        map.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPointsSafe(geo), false, pad)
+                    }
                     camera.programmatic = false
                     camera.didFit = true
                 }

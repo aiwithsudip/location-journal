@@ -1,12 +1,12 @@
 package app.locationjournal.ui
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
-import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,10 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.locationjournal.data.PhotoEntity
 import app.locationjournal.domain.formatClock
 import app.locationjournal.domain.formatDate
@@ -128,21 +132,24 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
                             )
                         }
                         photo.appPath?.let { path ->
-                            AndroidView(
-                                modifier = Modifier.fillMaxWidth().height(160.dp),
-                                factory = { viewContext ->
-                                    ImageView(viewContext).apply {
-                                        scaleType = ImageView.ScaleType.CENTER_CROP
-                                        contentDescription = photo.name
-                                    }
-                                },
-                                update = { imageView ->
-                                    val options = BitmapFactory.Options().apply { inSampleSize = 2 }
-                                    val bitmap = runCatching { BitmapFactory.decodeFile(path, options) }.getOrNull()
-                                    imageView.setImageBitmap(bitmap)
-                                    imageView.setOnClickListener { openPhoto = photo }
-                                },
-                            )
+                            var preview by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                            LaunchedEffect(path) {
+                                preview = withContext(Dispatchers.IO) {
+                                    runCatching { decodeScaled(path, 640) }.getOrNull()
+                                }
+                            }
+                            val image = preview
+                            if (image != null) {
+                                Image(
+                                    bitmap = image.asImageBitmap(),
+                                    contentDescription = photo.name,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(160.dp)
+                                        .clickable { openPhoto = photo },
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
                         } ?: Text(
                             "No local preview is stored for this photo.",
                             style = MaterialTheme.typography.bodySmall,
@@ -170,7 +177,7 @@ fun PhotosScreen(viewModel: JournalViewModel, nav: NavController) {
                                 modifier = Modifier.weight(1f),
                                 enabled = photo.lat != null && photo.lng != null,
                                 onClick = {
-                                    if (viewModel.focusOnPhoto(photo)) nav.navigate("home") { launchSingleTop = true }
+                                    if (viewModel.focusOnPhoto(photo)) nav.navigate("walk") { launchSingleTop = true }
                                 },
                             ) { Text("Map") }
                             OutlinedButton(modifier = Modifier.weight(1f), onClick = { pendingDelete = photo }) { Text("Delete") }

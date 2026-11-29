@@ -213,7 +213,7 @@ fun ReelsScreen(viewModel: JournalViewModel) {
             }
         } else {
             VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                val reel = reels[page]
+                val reel = reels.getOrNull(page) ?: return@VerticalPager
                 val reelState = states.firstOrNull { it.id == reel.id }
                 ReelPage(
                     reel = reel,
@@ -296,6 +296,7 @@ private fun ReelPage(
                     }
                 },
                 update = { view -> view.player = if (active) player else null },
+                onRelease = { view -> view.player = null },
             )
         } else if (!reel.imagePath.isNullOrBlank()) {
             StillReelImage(reel.imagePath, Modifier.fillMaxSize())
